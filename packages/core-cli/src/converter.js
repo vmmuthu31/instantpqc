@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
 import { scanProject } from './scanner.js';
 import { getAdapterForLanguage } from './adapters.js';
 
@@ -243,7 +244,8 @@ export function convertProject(targetDir, options = {}) {
   const {
     mode = 'hybrid',
     dryRun = false,
-    noBackup = false
+    noBackup = false,
+    verifyBuild = null
   } = options;
 
   const scanBefore = scanProject(targetDir);
@@ -354,6 +356,20 @@ export function convertProject(targetDir, options = {}) {
       mdLines.join('\n'),
       'utf8'
     );
+
+    if (verifyBuild) {
+      try {
+        execSync(verifyBuild, { cwd: rootDir, stdio: 'pipe' });
+        report.buildVerification = { command: verifyBuild, passed: true };
+      } catch (err) {
+        if (!noBackup) {
+          rollbackProject(rootDir);
+        }
+        throw new Error(
+          `Build verification failed ('${verifyBuild}'); changes were automatically rolled back. ${err.message}`
+        );
+      }
+    }
   }
 
   return report;

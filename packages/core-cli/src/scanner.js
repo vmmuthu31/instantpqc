@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DETECTION_RULES, LANGUAGE_EXTENSIONS, MANIFEST_FILES } from './rules.js';
+import {
+  DETECTION_RULES,
+  LANGUAGE_EXTENSIONS,
+  MANIFEST_FILES,
+  LOCKFILE_FILES,
+  SHADOW_CRYPTO_PACKAGES
+} from './rules.js';
+import { evaluateMoscaRisk } from './risk.js';
 
 const IGNORED_DIRS = new Set([
   'node_modules',
@@ -35,6 +42,7 @@ export function discoverProject(targetDir) {
 
   const files = [];
   const manifests = [];
+  const lockfiles = [];
   const languages = new Set();
 
   function walk(dir) {
@@ -45,6 +53,13 @@ export function discoverProject(targetDir) {
       if (entry.isDirectory()) {
         walk(fullPath);
       } else if (entry.isFile()) {
+        if (LOCKFILE_FILES.has(entry.name)) {
+          lockfiles.push({
+            path: fullPath,
+            relativePath: path.relative(absRoot, fullPath),
+            name: entry.name
+          });
+        }
         if (MANIFEST_FILES[entry.name]) {
           manifests.push({
             path: fullPath,
@@ -87,6 +102,7 @@ export function discoverProject(targetDir) {
     root: absRoot,
     languages: Array.from(languages),
     manifests,
+    lockfiles,
     files
   };
 }
@@ -141,10 +157,27 @@ export function scanProject(targetDir) {
     }
   }
 
+  // Scan lockfiles for transitive "shadow crypto" dependencies
+  const shadowCrypto = [];
+  for (const lf of project.lockfiles) {
+    const lfText = fs.readFileSync(lf.path, 'utf8');
+    for (const pkg of SHADOW_CRYPTO_PACKAGES) {
+      const pkgRegex = new RegExp(`["']${pkg.name}["']|\\b${pkg.name}\\b`, 'i');
+      if (pkgRegex.test(lfText)) {
+        shadowCrypto.push({
+          lockfile: lf.relativePath,
+          package: pkg.name,
+          algorithm: pkg.algorithm,
+          recommendedPqc: pkg.recommendedPqc
+        });
+      }
+    }
+  }
+
   const critical = findings.filter((f) => f.severity === 'CRITICAL').length;
   const high = findings.filter((f) => f.severity === 'HIGH').length;
   const medium = findings.filter((f) => f.severity === 'MEDIUM').length;
-  const penalty = critical * 20 + high * 10 + medium * 5;
+  const penalty = critical * 20 + high * 10 + medium * 5 + shadowCrypto.length * 5;
   const readinessScore = Math.max(0, 100 - penalty);
 
   const summary = {
@@ -152,15 +185,19 @@ export function scanProject(targetDir) {
     critical,
     high,
     medium,
+    shadowCryptoCount: shadowCrypto.length,
     readinessScore,
     languagesDetected: project.languages,
     filesScanned: project.files.length,
     manifestsFound: project.manifests.map((m) => m.relativePath)
   };
 
-  return {
+  const result = {
     project,
     findings,
+    shadowCrypto,
     summary
   };
+  result.moscaRisk = evaluateMoscaRisk(result);
+  return result;
 }

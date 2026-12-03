@@ -5,3 +5,6 @@ export { getAdapterForLanguage } from './adapters.js';
 export { generateCbom } from './inventory.js';
 export { toSarif } from './sarif.js';
 export { probeTlsEndpoint } from './probe.js';
+export { evaluateMoscaRisk } from './risk.js';
+export { exportReport } from './export.js';
+export { loadPolicy, evaluatePolicy, DEFAULT_POLICY } from './policy.js';

@@ -64,8 +64,31 @@ export const LANGUAGE_EXTENSIONS = {
   '.cc': 'cpp',
   '.cxx': 'cpp',
   '.h': 'cpp',
-  '.hpp': 'cpp'
+  '.hpp': 'cpp',
+  '.pem': 'pki',
+  '.crt': 'pki',
+  '.key': 'pki',
+  '.conf': 'iac',
+  '.tf': 'iac',
+  '.yaml': 'iac',
+  '.yml': 'iac'
 };
+
+export const LOCKFILE_FILES = new Set([
+  'package-lock.json',
+  'yarn.lock',
+  'poetry.lock',
+  'go.sum',
+  'Cargo.lock'
+]);
+
+export const SHADOW_CRYPTO_PACKAGES = [
+  { name: 'node-rsa', algorithm: 'RSA', recommendedPqc: '@noble/post-quantum (ML-KEM-768)' },
+  { name: 'jsonwebtoken', algorithm: 'RSA/ECDSA JWT', recommendedPqc: 'ML-DSA-65 Hybrid JWT' },
+  { name: 'pycryptodome', algorithm: 'Classical RSA/ECC', recommendedPqc: 'pqcrypto (ML-KEM-768)' },
+  { name: 'rsa', algorithm: 'RSA', recommendedPqc: 'pqcrypto / ML-KEM-768' },
+  { name: 'ecdsa', algorithm: 'ECDSA', recommendedPqc: 'ML-DSA-65' }
+];
 
 export const MANIFEST_FILES = {
   'package.json': 'javascript',
@@ -322,5 +345,31 @@ export const DETECTION_RULES = [
     recommendedPqc: 'LMS / XMSS (SP 800-208) or ML-DSA-87 (CNSA 2.0)',
     fipsStandard: 'NSA CNSA 2.0 / FIPS 204',
     description: 'Firmware signatures and roots of trust are difficult to update post-deployment; prioritize CNSA 2.0 quantum-resistant signing immediately.'
+  },
+
+  // SAST: Hardcoded Private Keys & PKI Artifacts
+  {
+    id: 'sast-hardcoded-pem-key',
+    languages: ['javascript', 'typescript', 'python', 'go', 'rust', 'java', 'cpp', 'pki', 'iac'],
+    category: 'firmware',
+    severity: 'CRITICAL',
+    pattern: /-----BEGIN (?:RSA |EC |DSA )?PRIVATE KEY-----/g,
+    currentAlgorithm: 'Hardcoded Classical Private Key (PEM)',
+    recommendedPqc: 'Externalize to KMS/HSM with ML-KEM / ML-DSA',
+    fipsStandard: 'FIPS 203 / FIPS 204',
+    description: 'Hardcoded classical private key material detected in source or PKI file.'
+  },
+
+  // IaC & Proxy TLS Configurations (Nginx / Envoy / Terraform / K8s)
+  {
+    id: 'iac-legacy-tls',
+    languages: ['iac'],
+    category: 'tls',
+    severity: 'HIGH',
+    pattern: /(?:ssl_protocols\s+[^;]*(?:TLSv1(?:\.0|\.1|\.2)?)|min_protocol_version\s*:\s*TLSv1_[012]|tls_min_version\s*=\s*"1\.[012]")/g,
+    currentAlgorithm: 'Legacy TLS (< 1.3) in IaC/Proxy',
+    recommendedPqc: 'TLSv1.3 + X25519MLKEM768',
+    fipsStandard: 'FIPS 203 / CNSA 2.0',
+    description: 'Infrastructure config permits pre-TLS 1.3 protocols without PQC hybrid key exchange.'
   }
 ];

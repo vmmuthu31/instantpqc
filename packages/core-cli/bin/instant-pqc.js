@@ -1,9 +1,12 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import { scanProject } from '../src/scanner.js';
 import { convertProject, rollbackProject } from '../src/converter.js';
 import { generateCbom } from '../src/inventory.js';
 import { toSarif } from '../src/sarif.js';
 import { probeTlsEndpoint } from '../src/probe.js';
+import { exportReport } from '../src/export.js';
+import { loadPolicy, evaluatePolicy, DEFAULT_POLICY } from '../src/policy.js';
 import { PQC_ALGORITHMS } from '../src/rules.js';
 
 const args = process.argv.slice(2);

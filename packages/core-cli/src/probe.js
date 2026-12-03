@@ -4,11 +4,13 @@ import tls from 'node:tls';
  * Probes a live TLS endpoint (host[:port]) to inspect TLS version, cipher,
  * ephemeral key exchange group (e.g., X25519MLKEM768), and PQC readiness.
  */
-export function probeTlsEndpoint(hostArg, timeoutMs = 5000) {
+export async function probeTlsEndpoint(hostArg, options = {}) {
+  const timeoutMs = typeof options === 'number' ? options : (options.timeoutMs ?? 5000);
+  const fuzzDowngrade = typeof options === 'object' ? Boolean(options.fuzzDowngrade) : false;
   const [host, portStr] = hostArg.split(':');
   const port = portStr ? Number(portStr) : 443;
 
-  return new Promise((resolve, reject) => {
+  const primary = await new Promise((resolve, reject) => {
     const socket = tls.connect(
       {
         host,
@@ -62,4 +64,40 @@ export function probeTlsEndpoint(hostArg, timeoutMs = 5000) {
       reject(err);
     });
   });
+
+  if (!fuzzDowngrade) {
+    return primary;
+  }
+
+  // DAST Anti-Downgrade Fuzzing: attempt legacy TLS 1.2 classical-only handshake
+  const downgradeAccepted = await new Promise((resolve) => {
+    const sock = tls.connect(
+      {
+        host,
+        port,
+        servername: host,
+        minVersion: 'TLSv1.2',
+        maxVersion: 'TLSv1.2',
+        ecdhCurve: 'prime256v1',
+        rejectUnauthorized: false
+      },
+      () => {
+        sock.end();
+        resolve(true);
+      }
+    );
+    sock.setTimeout(timeoutMs, () => {
+      sock.destroy();
+      resolve(false);
+    });
+    sock.on('error', () => resolve(false));
+  });
+
+  return {
+    ...primary,
+    dastAntiDowngrade: {
+      legacyTls12Accepted: downgradeAccepted,
+      antiDowngradeEnforced: !downgradeAccepted
+    }
+  };
 }
