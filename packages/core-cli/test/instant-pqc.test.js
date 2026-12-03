@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { scanProject, convertProject, rollbackProject, generateCbom, toSarif } from '../src/index.js';
+import {
+  scanProject,
+  convertProject,
+  rollbackProject,
+  generateCbom,
+  toSarif,
+  exportReport,
+  loadPolicy,
+  evaluatePolicy
+} from '../src/index.js';
 
 test('scans and converts a multi-language project to PQC', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instant-pqc-test-'));
@@ -110,6 +119,48 @@ test('exports SARIF 2.1.0, calculates readiness score, and supports rollback', (
     const rb = rollbackProject(tmpDir);
     assert.ok(rb.restoredFiles.includes('hash.js'));
     assert.equal(fs.readFileSync(appPath, 'utf8'), original);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('detects shadow crypto, PEM keys, IaC TLS, exports all formats, and enforces policy + verify-build rollback', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instant-pqc-v2-'));
+
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'package-lock.json'), '{"packages":{"node_modules/jsonwebtoken":{}}}');
+    fs.writeFileSync(path.join(tmpDir, 'nginx.conf'), 'ssl_protocols TLSv1.2 TLSv1.3;\n');
+    fs.writeFileSync(path.join(tmpDir, 'leaked.pem'), '-----BEGIN RSA PRIVATE KEY-----\nABC\n-----END RSA PRIVATE KEY-----\n');
+    fs.writeFileSync(path.join(tmpDir, 'pqc-policy.yaml'), 'min_readiness_score: 90\nmax_critical: 0\n');
+
+    const scan = scanProject(tmpDir);
+    assert.equal(scan.summary.shadowCryptoCount, 1);
+    assert.ok(scan.findings.some((f) => f.ruleId === 'sast-hardcoded-pem-key'));
+    assert.ok(scan.findings.some((f) => f.ruleId === 'iac-legacy-tls'));
+    assert.equal(scan.moscaRisk.moscaTheorem.breached, true);
+
+    // Universal exports
+    assert.ok(exportReport(tmpDir, 'csv').includes('sast-hardcoded-pem-key') === false); // CSV has severity,file,line...
+    assert.ok(exportReport(tmpDir, 'csv').includes('leaked.pem'));
+    assert.ok(exportReport(tmpDir, 'html').includes('Instant PQC Security'));
+    assert.ok(exportReport(tmpDir, 'md').includes("Mosca's Theorem"));
+    assert.ok(exportReport(tmpDir, 'ndjson').split('\n').length >= 2);
+
+    // Policy gate should fail
+    const policy = loadPolicy(path.join(tmpDir, 'pqc-policy.yaml'));
+    const evalRes = evaluatePolicy(scan, policy);
+    assert.equal(evalRes.passed, false);
+    assert.ok(evalRes.violations.length >= 2);
+
+    // --verify-build auto-rollback on failing build command
+    const appJs = path.join(tmpDir, 'app.js');
+    const origApp = "import crypto from 'node:crypto';\nconst h = crypto.createHash('md5').update('x').digest('hex');\n";
+    fs.writeFileSync(appJs, origApp);
+
+    assert.throws(() => {
+      convertProject(tmpDir, { mode: 'hybrid', verifyBuild: 'exit 1' });
+    }, /automatically rolled back/);
+    assert.equal(fs.readFileSync(appJs, 'utf8'), origApp);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

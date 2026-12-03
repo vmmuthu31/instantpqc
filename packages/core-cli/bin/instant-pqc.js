@@ -25,9 +25,10 @@ function getFlagValue(flag, defaultValue) {
 }
 
 function getTargetPath() {
+  const valueFlags = new Set(['--mode', '--format', '--out', '--policy', '--verify-build']);
   const positional = args.slice(1).filter((a, i, arr) => {
     if (a.startsWith('--')) return false;
-    if (i > 0 && arr[i - 1] === '--mode') return false;
+    if (i > 0 && valueFlags.has(arr[i - 1])) return false;
     return true;
   });
   return positional[0] || '.';
@@ -38,16 +39,22 @@ function printHelp() {
 Instant PQC v1.0.0 — Single-command Post-Quantum Cryptography converter
 
 Usage:
-  instant-pqc scan [path]                     Audit project for quantum-vulnerable crypto
+  instant-pqc scan [path]                     Audit project (SAST + Mosca Risk + Score)
   instant-pqc inventory [path] [--write]      Generate NSA 3-Step CBOM (cbom.json)
+  instant-pqc export [path] --format <fmt>    Export sarif, cbom, json, ndjson, csv, html, md
   instant-pqc convert [path] [options]        Convert app to NIST PQC / CNSA 2.0
   instant-pqc rollback [path]                 Restore files from .instant-pqc-backup/
-  instant-pqc probe <host[:port]>             Probe live TLS endpoint for PQC readiness
-  instant-pqc verify [path]                   Verify 0 unmitigated PQC vulnerabilities
+  instant-pqc probe <host[:port]> [--fuzz]    DAST probe live TLS & anti-downgrade
+  instant-pqc verify [path] [--policy <file>] Fail-closed PQC & Policy-as-Code gate
   instant-pqc algorithms                      List supported NIST PQC & CNSA 2.0 algorithms
 
 Options:
   --mode <hybrid|strict|cnsa2>  hybrid (default), strict (ML-KEM-768), cnsa2 (NSA CNSA 2.0)
+  --format <fmt>                Export format: sarif|cbom|json|ndjson|csv|html|md
+  --out <file>                  Write export output to file
+  --policy <file>               Path to pqc-policy.yaml or .json
+  --verify-build <cmd>          Run build/test command after convert; auto-rollback on fail
+  --fuzz                        Test legacy TLS 1.2 classical downgrade acceptance
   --sarif                       Output SARIF 2.1.0 JSON (for scan command)
   --write                       Write cbom.json during inventory
   --dry-run                     Preview changes without modifying files
@@ -106,9 +113,23 @@ try {
     process.exit(0);
   }
 
+  if (command === 'export') {
+    const format = getFlagValue('--format', 'json');
+    const outFile = getFlagValue('--out', null);
+    const output = exportReport(target, format);
+    if (outFile) {
+      fs.writeFileSync(outFile, output + '\n', 'utf8');
+      console.log(`[Instant PQC] Exported ${format.toUpperCase()} report to ${outFile}`);
+    } else {
+      console.log(output);
+    }
+    process.exit(0);
+  }
+
   if (command === 'probe') {
     const host = target === '.' ? 'cloudflare.com:443' : target;
-    const res = await probeTlsEndpoint(host);
+    const fuzzDowngrade = hasFlag('--fuzz');
+    const res = await probeTlsEndpoint(host, { fuzzDowngrade });
     if (hasFlag('--json')) {
       console.log(JSON.stringify(res, null, 2));
     } else {
@@ -116,7 +137,11 @@ try {
       console.log(`  Protocol:      ${res.protocol}`);
       console.log(`  Cipher:        ${res.cipher}`);
       console.log(`  Key Exchange:  ${res.ephemeralKeyExchange}${res.ephemeralKeyBits ? ` (${res.ephemeralKeyBits} bits)` : ''}`);
-      console.log(`  PQC Hybrid:    ${res.pqcHybridActive ? 'ACTIVE' : 'NOT DETECTED'} (${res.status})\n`);
+      console.log(`  PQC Hybrid:    ${res.pqcHybridActive ? 'ACTIVE' : 'NOT DETECTED'} (${res.status})`);
+      if (res.dastAntiDowngrade) {
+        console.log(`  DAST Downgrade:${res.dastAntiDowngrade.antiDowngradeEnforced ? ' BLOCKED (Safe)' : ' ACCEPTED (TLS 1.2 Downgrade Possible)'}`);
+      }
+      console.log('');
     }
     process.exit(0);
   }
@@ -141,8 +166,9 @@ try {
     } else {
       console.log(`\n[Instant PQC] Scan Results for: ${result.project.root}`);
       console.log(`  Quantum Readiness Score: ${result.summary.readinessScore}/100`);
+      console.log(`  Mosca (X+Y > Z):         ${result.moscaRisk.moscaTheorem.X_plus_Y}y vs ${result.moscaRisk.moscaTheorem.Z_qDayHorizonYears}y (${result.moscaRisk.moscaTheorem.breached ? 'BREACHED' : 'OK'}) | HNDL: ${result.moscaRisk.hndlExposure.level} (${result.moscaRisk.hndlExposure.probabilityPercent}%)`);
       console.log(`  Languages: ${result.summary.languagesDetected.join(', ') || 'None'}`);
-      console.log(`  Files scanned: ${result.summary.filesScanned}`);
+      console.log(`  Files scanned: ${result.summary.filesScanned} | Shadow-Crypto Lockfile Hits: ${result.summary.shadowCryptoCount}`);
       console.log(
         `  Findings: ${result.summary.totalFindings} (CRITICAL: ${result.summary.critical}, HIGH: ${result.summary.high}, MEDIUM: ${result.summary.medium})\n`
       );
@@ -161,7 +187,8 @@ try {
     const mode = getFlagValue('--mode', 'hybrid');
     const dryRun = hasFlag('--dry-run');
     const noBackup = hasFlag('--no-backup');
-    const report = convertProject(target, { mode, dryRun, noBackup });
+    const verifyBuild = getFlagValue('--verify-build', null);
+    const report = convertProject(target, { mode, dryRun, noBackup, verifyBuild });
 
     if (hasFlag('--json')) {
       console.log(JSON.stringify(report, null, 2));
@@ -191,6 +218,22 @@ try {
 
   if (command === 'verify') {
     const result = scanProject(target);
+    const policyPath = getFlagValue('--policy', null);
+    if (policyPath) {
+      const policy = loadPolicy(policyPath);
+      const evalRes = evaluatePolicy(result, policy);
+      if (hasFlag('--json')) {
+        console.log(JSON.stringify(evalRes, null, 2));
+      } else if (evalRes.passed) {
+        console.log(`\n[Instant PQC] POLICY PASSED (${policyPath}) for ${result.project.root}\n`);
+      } else {
+        console.error(`\n[Instant PQC] POLICY FAILED (${policyPath}):`);
+        for (const v of evalRes.violations) console.error(`  - ${v}`);
+        console.error('');
+      }
+      process.exit(evalRes.passed ? 0 : 1);
+    }
+
     if (hasFlag('--json')) {
       console.log(JSON.stringify({ verified: result.summary.totalFindings === 0, ...result.summary }, null, 2));
     } else if (result.summary.totalFindings === 0) {
