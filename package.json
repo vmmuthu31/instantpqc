@@ -1,0 +1,14 @@
+{
+  "name": "instant-pqc-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Instant PQC - Single-command Post-Quantum Cryptography converter for any programming language",
+  "workspaces": [
+    "packages/core-cli"
+  ],
+  "scripts": {
+    "build": "npm --workspace=packages/core-cli run build",
+    "test": "npm --workspace=packages/core-cli test",
+    "cli": "node packages/core-cli/bin/instant-pqc.js"
+  }
+}

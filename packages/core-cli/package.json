@@ -1,0 +1,30 @@
+{
+  "name": "instant-pqc",
+  "version": "1.0.0",
+  "description": "Instantly convert any application (JS/TS, Python, Go, Rust, Java, C++) to NIST Post-Quantum Cryptography (ML-KEM, ML-DSA, SLH-DSA) in a single command.",
+  "type": "module",
+  "main": "./src/index.js",
+  "bin": {
+    "instant-pqc": "./bin/instant-pqc.js",
+    "ipqc": "./bin/instant-pqc.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "pqc",
+    "post-quantum",
+    "cryptography",
+    "ml-kem",
+    "ml-dsa",
+    "kyber",
+    "dilithium",
+    "nist",
+    "security",
+    "migration"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

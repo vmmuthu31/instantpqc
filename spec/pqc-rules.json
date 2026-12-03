@@ -1,0 +1,64 @@
+{
+  "version": "1.0.0",
+  "standards": {
+    "kem": {
+      "default": "ML-KEM-768",
+      "hybrid": "X25519+ML-KEM-768",
+      "high": "ML-KEM-1024",
+      "cnsa2": "ML-KEM-1024",
+      "fips": "FIPS 203"
+    },
+    "signature": {
+      "default": "ML-DSA-65",
+      "hybrid": "Ed25519+ML-DSA-65",
+      "high": "ML-DSA-87",
+      "cnsa2": "ML-DSA-87",
+      "firmware_cnsa2": "LMS / XMSS (SP 800-208)",
+      "stateless": "SLH-DSA-SHA2-128s",
+      "fips": "FIPS 204 / FIPS 205 / SP 800-208"
+    },
+    "symmetric": {
+      "default": "AES-256-GCM",
+      "hash": "SHA3-256",
+      "cnsa2_hash": "SHA-384 / SHA-512"
+    }
+  },
+  "languages": {
+    "javascript": {
+      "extensions": [".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"],
+      "manifests": ["package.json"],
+      "pqcPackage": "@noble/post-quantum",
+      "pqcVersion": "^0.2.1"
+    },
+    "python": {
+      "extensions": [".py"],
+      "manifests": ["requirements.txt", "pyproject.toml"],
+      "pqcPackage": "pqcrypto",
+      "pqcVersion": ">=0.3.0"
+    },
+    "go": {
+      "extensions": [".go"],
+      "manifests": ["go.mod"],
+      "pqcPackage": "github.com/cloudflare/circl",
+      "pqcVersion": "v1.5.0"
+    },
+    "rust": {
+      "extensions": [".rs"],
+      "manifests": ["Cargo.toml"],
+      "pqcPackage": "pqcrypto-mlkem",
+      "pqcVersion": "0.1.0"
+    },
+    "java": {
+      "extensions": [".java"],
+      "manifests": ["pom.xml", "build.gradle"],
+      "pqcPackage": "org.bouncycastle:bcprov-jdk18on",
+      "pqcVersion": "1.79"
+    },
+    "cpp": {
+      "extensions": [".cpp", ".cc", ".cxx", ".h", ".hpp"],
+      "manifests": ["CMakeLists.txt", "Makefile"],
+      "pqcPackage": "liboqs",
+      "pqcVersion": "0.12.0"
+    }
+  }
+}

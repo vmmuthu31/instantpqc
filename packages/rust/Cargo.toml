@@ -1,0 +1,11 @@
+[package]
+name = "instant-pqc"
+version = "1.0.0"
+edition = "2021"
+description = "Instant PQC - Convert Rust applications to NIST Post-Quantum Cryptography (ML-KEM, ML-DSA)"
+license = "MIT"
+
+[dependencies]
+# Optional runtime PQC backends:
+# pqcrypto-mlkem = "0.1"
+# pqcrypto-mldsa = "0.1"

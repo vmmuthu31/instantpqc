@@ -1,0 +1,22 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+build/
+target/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.instant-pqc-backup/
+pqc-migration-report.md
+pqc-manifest.json
+
+# OS & IDE
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo

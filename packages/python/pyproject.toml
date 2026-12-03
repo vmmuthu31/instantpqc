@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "instant-pqc"
+version = "1.0.0"
+description = "Instantly convert any application (Python, JS/TS, Go, Rust, Java, C++) to NIST Post-Quantum Cryptography (ML-KEM, ML-DSA) in a single command."
+readme = "../../README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = ["pqc", "post-quantum", "cryptography", "ml-kem", "ml-dsa", "nist"]
+dependencies = []
+
+[project.optional-dependencies]
+pqc = ["pqcrypto>=0.3.0"]
+
+[project.scripts]
+instant-pqc = "instant_pqc.cli:main"
+ipqc = "instant_pqc.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["instant_pqc*"]

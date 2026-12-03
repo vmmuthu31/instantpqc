@@ -1,0 +1,28 @@
+name: Instant PQC Security & CBOM Gate
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  pqc-audit:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run Instant PQC Unit Tests
+        run: npm test
+
+      - name: Generate SARIF 2.1.0 PQC Report
+        run: node packages/core-cli/bin/instant-pqc.js scan . --sarif > instant-pqc.sarif || true
+
+      - name: Generate NSA 3-Step CBOM
+        run: node packages/core-cli/bin/instant-pqc.js inventory . --write
