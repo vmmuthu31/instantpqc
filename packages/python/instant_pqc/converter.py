@@ -89,3 +89,26 @@ def convert_project(target_dir: str, mode: str = "hybrid", dry_run: bool = False
         (root / "pqc-manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
     return report
+
+
+def rollback_project(target_dir: str) -> Dict[str, Any]:
+    root = Path(target_dir).resolve()
+    backup_dir = root / ".instant-pqc-backup"
+    if not backup_dir.exists():
+        raise FileNotFoundError(f"No backup directory found at {backup_dir}")
+
+    restored = []
+    for fpath in backup_dir.rglob("*"):
+        if fpath.is_file():
+            rel = fpath.relative_to(backup_dir)
+            dest = root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(fpath, dest)
+            restored.append(str(rel))
+
+    shutil.rmtree(backup_dir)
+    manifest = root / "pqc-manifest.json"
+    if manifest.exists():
+        manifest.unlink()
+
+    return {"root": str(root), "restored_files": restored}

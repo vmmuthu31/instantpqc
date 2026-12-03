@@ -7,6 +7,9 @@ import { toSarif } from '../src/sarif.js';
 import { probeTlsEndpoint } from '../src/probe.js';
 import { exportReport } from '../src/export.js';
 import { loadPolicy, evaluatePolicy, DEFAULT_POLICY } from '../src/policy.js';
+import { inspectX509Certificate } from '../src/x509.js';
+import { runPqcBenchmark } from '../src/bench.js';
+import { signArtifact, verifyArtifactSignature } from '../src/sign.js';
 import { PQC_ALGORITHMS } from '../src/rules.js';
 
 const args = process.argv.slice(2);
@@ -45,6 +48,10 @@ Usage:
   instant-pqc convert [path] [options]        Convert app to NIST PQC / CNSA 2.0
   instant-pqc rollback [path]                 Restore files from .instant-pqc-backup/
   instant-pqc probe <host[:port]> [--fuzz]    DAST probe live TLS & anti-downgrade
+  instant-pqc cert <file.pem|crt>             Inspect X.509 certificate PQC readiness
+  instant-pqc bench                           Run NIST SP 1800-38 Vol. C benchmark
+  instant-pqc sign <file>                     Sign artifact with PQC-agile manifest
+  instant-pqc verify-sig <file>               Verify artifact signature manifest
   instant-pqc verify [path] [--policy <file>] Fail-closed PQC & Policy-as-Code gate
   instant-pqc algorithms                      List supported NIST PQC & CNSA 2.0 algorithms
 
@@ -109,6 +116,58 @@ try {
       console.log(`  Step 3 (Triage):    ${s.step3_triagePriority}`);
       if (writeFile) console.log('  Wrote: cbom.json');
       console.log('');
+    }
+    process.exit(0);
+  }
+
+  if (command === 'cert') {
+    const info = inspectX509Certificate(target);
+    if (hasFlag('--json')) {
+      console.log(JSON.stringify(info, null, 2));
+    } else {
+      console.log(`\n[Instant PQC] X.509 Certificate Inspection: ${info.file}`);
+      console.log(`  Subject:    ${info.subject}`);
+      console.log(`  Key Type:   ${info.keyType} (${info.keySizeOrCurve})`);
+      console.log(`  Valid To:   ${info.validTo}`);
+      console.log(`  Quantum Risk: ${info.quantumVulnerable ? 'VULNERABLE -> ' + info.recommendedPqc : 'PQC Ready'}\n`);
+    }
+    process.exit(0);
+  }
+
+  if (command === 'bench') {
+    const res = runPqcBenchmark();
+    if (hasFlag('--json')) {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log('\n[Instant PQC] NIST SP 1800-38 Vol. C Benchmark & Payload Analysis');
+      console.log(`  SHA3-256 (100x): ${res.hostBaseline.sha3_256_totalMs}ms | SHA-384 (100x): ${res.hostBaseline.sha384_totalMs}ms`);
+      console.log(`  ML-KEM-768 ClientHello: ~${res.nistSp1800_38_PayloadImpact.mlKem768_ClientHelloApproxBytes}B | ML-DSA-65 Sig: ${res.nistSp1800_38_PayloadImpact.mlDsa65_SignatureBytes}B`);
+      console.log(`  Note: ${res.nistSp1800_38_PayloadImpact.mtuFragmentationWarning}\n`);
+    }
+    process.exit(0);
+  }
+
+  if (command === 'sign') {
+    const mode = getFlagValue('--mode', 'hybrid');
+    const { sigPath, manifest } = signArtifact(target, { mode });
+    if (hasFlag('--json')) {
+      console.log(JSON.stringify({ sigPath, ...manifest }, null, 2));
+    } else {
+      console.log(`\n[Instant PQC] Signed ${manifest.file} (${manifest.pqcTargetAlgorithm})`);
+      console.log(`  Manifest: ${sigPath}\n`);
+    }
+    process.exit(0);
+  }
+
+  if (command === 'verify-sig') {
+    const res = verifyArtifactSignature(target);
+    if (hasFlag('--json')) {
+      console.log(JSON.stringify(res, null, 2));
+    } else if (res.verified) {
+      console.log(`\n[Instant PQC] SIGNATURE VERIFIED: ${res.file} (${res.pqcTargetAlgorithm})\n`);
+    } else {
+      console.error(`\n[Instant PQC] SIGNATURE VERIFICATION FAILED: ${res.file}\n`);
+      process.exit(1);
     }
     process.exit(0);
   }

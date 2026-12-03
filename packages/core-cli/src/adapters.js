@@ -49,6 +49,36 @@ export function getPqcTlsOptions(baseOptions = {}) {
 }
 
 /**
+ * PQC key/ciphertext/signature byte sizes for DB/JWT/HSM preflight checks.
+ */
+export const PQC_PAYLOAD_SIZES = {
+  mlKem768PublicKeyBytes: 1184,
+  mlKem768CiphertextBytes: 1088,
+  mlKem1024PublicKeyBytes: 1568,
+  mlKem1024CiphertextBytes: 1568,
+  mlDsa65SignatureBytes: 3309,
+  mlDsa87SignatureBytes: 4627
+};
+
+/**
+ * Pluggable Crypto-Agility Provider Factory (Local PQC, AWS KMS, GCP KMS, Vault, PKCS#11).
+ */
+export function createCryptoAgilityProvider(providerName = 'local') {
+  return {
+    provider: providerName,
+    mode: PQC_CONFIG.mode,
+    kemAlgorithm: PQC_CONFIG.kemAlgorithm,
+    signatureAlgorithm: PQC_CONFIG.signatureAlgorithm,
+    allowClassicalFallback: PQC_CONFIG.mode === 'hybrid',
+    assertNoSilentDowngrade(negotiatedAlg) {
+      if (PQC_CONFIG.mode !== 'hybrid' && /rsa|ecdsa|ecdh|x25519$/i.test(negotiatedAlg)) {
+        throw new Error(\`[Instant-PQC] Silent classical downgrade blocked: \${negotiatedAlg}\`);
+      }
+    }
+  };
+}
+
+/**
  * Dynamically loads @noble/post-quantum if installed, or provides a hybrid fallback wrapper.
  */
 export async function loadPqcPrimitives() {

@@ -234,6 +234,26 @@ function transformSourceLine(line, language, mode) {
     }
   }
 
+  // IaC / Proxy TLS transformations (Nginx, Envoy, Terraform)
+  if (language === 'iac') {
+    if (/ssl_protocols\s+[^;]*(?:TLSv1(?:\.0|\.1|\.2)?)/.test(line)) {
+      return {
+        line: line.replace(/ssl_protocols\s+[^;]+;/, 'ssl_protocols TLSv1.3;\n    ssl_ecdh_curve X25519MLKEM768:X25519;') +
+          ' # [Instant-PQC] Enforced TLS 1.3 + X25519MLKEM768',
+        changed: true,
+        action: 'Upgraded Nginx ssl_protocols -> TLSv1.3 + X25519MLKEM768'
+      };
+    }
+    if (/tls_min_version\s*=\s*"1\.[012]"/.test(line)) {
+      return {
+        line: line.replace(/tls_min_version\s*=\s*"1\.[012]"/, 'tls_min_version = "1.3"') +
+          ' # [Instant-PQC] Enforced TLS 1.3',
+        changed: true,
+        action: 'Upgraded Terraform tls_min_version -> 1.3'
+      };
+    }
+  }
+
   return { line, changed: false, action: null };
 }
 

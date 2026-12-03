@@ -11,7 +11,10 @@ import {
   toSarif,
   exportReport,
   loadPolicy,
-  evaluatePolicy
+  evaluatePolicy,
+  runPqcBenchmark,
+  signArtifact,
+  verifyArtifactSignature
 } from '../src/index.js';
 
 test('scans and converts a multi-language project to PQC', () => {
@@ -161,6 +164,33 @@ test('detects shadow crypto, PEM keys, IaC TLS, exports all formats, and enforce
       convertProject(tmpDir, { mode: 'hybrid', verifyBuild: 'exit 1' });
     }, /automatically rolled back/);
     assert.equal(fs.readFileSync(appJs, 'utf8'), origApp);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('auto-converts IaC nginx.conf, runs NIST SP 1800-38 bench, and signs/verifies artifacts', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instant-pqc-sign-'));
+
+  try {
+    const nginxPath = path.join(tmpDir, 'nginx.conf');
+    fs.writeFileSync(nginxPath, 'ssl_protocols TLSv1.2 TLSv1.3;\n');
+    convertProject(tmpDir, { mode: 'hybrid' });
+    const updatedNginx = fs.readFileSync(nginxPath, 'utf8');
+    assert.ok(updatedNginx.includes('X25519MLKEM768'));
+
+    const bench = runPqcBenchmark(10);
+    assert.equal(bench.hostBaseline.verified, true);
+    assert.equal(bench.nistSp1800_38_PayloadImpact.mlDsa65_SignatureBytes, 3309);
+
+    const artifact = path.join(tmpDir, 'release.tar.gz');
+    fs.writeFileSync(artifact, 'binary-release-bytes');
+    const { sigPath } = signArtifact(artifact, { mode: 'cnsa2' });
+    assert.ok(fs.existsSync(sigPath));
+
+    const verified = verifyArtifactSignature(artifact);
+    assert.equal(verified.verified, true);
+    assert.equal(verified.pqcTargetAlgorithm, 'ML-DSA-87 / LMS');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

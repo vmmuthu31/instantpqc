@@ -8,3 +8,6 @@ export { probeTlsEndpoint } from './probe.js';
 export { evaluateMoscaRisk } from './risk.js';
 export { exportReport } from './export.js';
 export { loadPolicy, evaluatePolicy, DEFAULT_POLICY } from './policy.js';
+export { inspectX509Certificate } from './x509.js';
+export { runPqcBenchmark } from './bench.js';
+export { signArtifact, verifyArtifactSignature } from './sign.js';

@@ -1,8 +1,11 @@
 import argparse
+import csv
+import io
 import json
 import sys
+from pathlib import Path
 from .scanner import scan_project
-from .converter import convert_project
+from .converter import convert_project, rollback_project
 
 
 def main():
@@ -26,6 +29,17 @@ def main():
     p_ver = sub.add_parser("verify", help="Verify 0 unmitigated quantum vulnerabilities")
     p_ver.add_argument("path", nargs="?", default=".")
     p_ver.add_argument("--json", action="store_true")
+
+    p_inv = sub.add_parser("inventory", help="Generate NSA 3-step CBOM")
+    p_inv.add_argument("path", nargs="?", default=".")
+    p_inv.add_argument("--write", action="store_true")
+
+    p_exp = sub.add_parser("export", help="Export scan report (json, csv, md, sarif)")
+    p_exp.add_argument("path", nargs="?", default=".")
+    p_exp.add_argument("--format", choices=["json", "csv", "md", "sarif"], default="json")
+
+    p_rb = sub.add_parser("rollback", help="Restore files from .instant-pqc-backup")
+    p_rb.add_argument("path", nargs="?", default=".")
 
     args = parser.parse_args()
 
@@ -59,6 +73,60 @@ def main():
         else:
             print(f"[Instant PQC] VERIFY FAILED: {res['total_findings']} remaining", file=sys.stderr)
             sys.exit(1)
+        return
+
+    if args.command == "inventory":
+        res = scan_project(args.path)
+        cbom = {
+            "bomFormat": "CycloneDX-CBOM-Lite",
+            "specVersion": "1.6",
+            "targetRoot": res["root"],
+            "totalCryptoAssets": res["total_findings"],
+            "components": res["findings"],
+        }
+        if args.write:
+            (Path(res["root"]) / "cbom.json").write_text(json.dumps(cbom, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(cbom, indent=2))
+        return
+
+    if args.command == "export":
+        res = scan_project(args.path)
+        if args.format == "json":
+            print(json.dumps(res, indent=2))
+        elif args.format == "csv":
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow(["severity", "file", "line", "language", "current_algorithm", "recommended_pqc"])
+            for f in res["findings"]:
+                writer.writerow([f["severity"], f["file"], f["line"], f["language"], f["current_algorithm"], f["recommended_pqc"]])
+            print(buf.getvalue().strip())
+        elif args.format == "md":
+            lines = ["# Instant PQC Report", f"- Findings: {res['total_findings']}"]
+            for f in res["findings"]:
+                lines.append(f"- [{f['severity']}] `{f['file']}:{f['line']}` {f['current_algorithm']} -> {f['recommended_pqc']}")
+            print("\n".join(lines))
+        elif args.format == "sarif":
+            sarif = {
+                "version": "2.1.0",
+                "runs": [{
+                    "tool": {"driver": {"name": "Instant PQC (Python)", "version": "1.0.0"}},
+                    "results": [
+                        {
+                            "ruleId": f["rule_id"],
+                            "level": "error" if f["severity"] in ("CRITICAL", "HIGH") else "warning",
+                            "message": {"text": f"{f['current_algorithm']} -> {f['recommended_pqc']}"},
+                            "locations": [{"physicalLocation": {"artifactLocation": {"uri": f["file"]}, "region": {"startLine": f["line"]}}}],
+                        }
+                        for f in res["findings"]
+                    ],
+                }],
+            }
+            print(json.dumps(sarif, indent=2))
+        return
+
+    if args.command == "rollback":
+        rb = rollback_project(args.path)
+        print(f"[Instant PQC] Rollback complete: restored {len(rb['restored_files'])} file(s)")
 
 
 if __name__ == "__main__":
