@@ -195,3 +195,32 @@ test('auto-converts IaC nginx.conf, runs NIST SP 1800-38 bench, and signs/verifi
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('supports .pqcignore, inline suppression comments, and C#/PHP/Ruby rules', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instant-pqc-ignore-'));
+
+  try {
+    fs.writeFileSync(path.join(tmpDir, '.pqcignore'), 'ignored_dir\n');
+    fs.mkdirSync(path.join(tmpDir, 'ignored_dir'));
+    fs.writeFileSync(path.join(tmpDir, 'ignored_dir', 'old.cs'), 'var rsa = RSA.Create();\n');
+
+    fs.writeFileSync(
+      path.join(tmpDir, 'App.cs'),
+      [
+        '// instant-pqc-ignore-next-line',
+        'var legacy = RSA.Create();',
+        'var active = ECDsa.Create();'
+      ].join('\n')
+    );
+    fs.writeFileSync(path.join(tmpDir, 'auth.php'), '<?php $h = md5($pw);\n');
+    fs.writeFileSync(path.join(tmpDir, 'keys.rb'), 'k = OpenSSL::PKey::RSA.new(2048)\n');
+
+    const scan = scanProject(tmpDir);
+    assert.equal(scan.summary.totalFindings, 3);
+    assert.ok(scan.findings.some((f) => f.language === 'csharp' && f.line === 3));
+    assert.ok(scan.findings.some((f) => f.language === 'php'));
+    assert.ok(scan.findings.some((f) => f.language === 'ruby'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

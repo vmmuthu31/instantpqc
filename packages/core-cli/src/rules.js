@@ -71,7 +71,12 @@ export const LANGUAGE_EXTENSIONS = {
   '.conf': 'iac',
   '.tf': 'iac',
   '.yaml': 'iac',
-  '.yml': 'iac'
+  '.yml': 'iac',
+  '.cs': 'csharp',
+  '.php': 'php',
+  '.rb': 'ruby',
+  '.kt': 'kotlin',
+  '.swift': 'swift'
 };
 
 export const LOCKFILE_FILES = new Set([
@@ -371,5 +376,57 @@ export const DETECTION_RULES = [
     recommendedPqc: 'TLSv1.3 + X25519MLKEM768',
     fipsStandard: 'FIPS 203 / CNSA 2.0',
     description: 'Infrastructure config permits pre-TLS 1.3 protocols without PQC hybrid key exchange.'
+  },
+
+  // C# / .NET
+  {
+    id: 'csharp-classical-crypto',
+    languages: ['csharp'],
+    category: 'kem',
+    severity: 'CRITICAL',
+    pattern: /\b(?:RSA\.Create|ECDsa\.Create|ECDiffieHellman\.Create|RSACryptoServiceProvider|DSACryptoServiceProvider)\b/g,
+    currentAlgorithm: '.NET RSA / ECDsa / ECDH',
+    recommendedPqc: 'ML-KEM-768 / ML-DSA-65 (.NET 9+ / BouncyCastle)',
+    fipsStandard: 'FIPS 203 / FIPS 204',
+    description: '.NET classical asymmetric primitive is vulnerable to quantum attacks.'
+  },
+
+  // PHP
+  {
+    id: 'php-classical-crypto',
+    languages: ['php'],
+    category: 'kem',
+    severity: 'CRITICAL',
+    pattern: /\bopenssl_pkey_new\b|\bmd5\s*\(|\bsha1\s*\(/g,
+    currentAlgorithm: 'PHP OpenSSL RSA/EC / MD5 / SHA-1',
+    recommendedPqc: 'PQC Hybrid / SHA3-256',
+    fipsStandard: 'FIPS 203 / FIPS 202',
+    description: 'PHP classical OpenSSL keygen or weak hash detected.'
+  },
+
+  // Ruby
+  {
+    id: 'ruby-classical-crypto',
+    languages: ['ruby'],
+    category: 'kem',
+    severity: 'CRITICAL',
+    pattern: /OpenSSL::PKey::(?:RSA|EC|DSA|DH)\b|Digest::(?:MD5|SHA1)\b/g,
+    currentAlgorithm: 'Ruby OpenSSL RSA/EC / MD5 / SHA-1',
+    recommendedPqc: 'PQC Hybrid / Digest::SHA256',
+    fipsStandard: 'FIPS 203 / FIPS 202',
+    description: 'Ruby classical OpenSSL key or weak digest detected.'
+  },
+
+  // Kotlin / Swift
+  {
+    id: 'mobile-classical-crypto',
+    languages: ['kotlin', 'swift'],
+    category: 'kem',
+    severity: 'CRITICAL',
+    pattern: /KeyPairGenerator\.getInstance\s*\(\s*"(?:RSA|EC)"|SecKeyCreateRandomKey|kSecAttrKeyType(?:RSA|EC)/g,
+    currentAlgorithm: 'Mobile RSA / EC KeyPair',
+    recommendedPqc: 'X25519+ML-KEM-768 / ML-DSA-65',
+    fipsStandard: 'FIPS 203 / FIPS 204',
+    description: 'Mobile classical asymmetric key generation is vulnerable to quantum attacks.'
   }
 ];

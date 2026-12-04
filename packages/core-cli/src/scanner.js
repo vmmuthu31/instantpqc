@@ -8,6 +8,33 @@ import {
   SHADOW_CRYPTO_PACKAGES
 } from './rules.js';
 import { evaluateMoscaRisk } from './risk.js';
+import { inspectX509Certificate } from './x509.js';
+
+function loadIgnorePatterns(rootDir) {
+  const patterns = new Set();
+  for (const name of ['.pqcignore', '.gitignore']) {
+    const p = path.join(rootDir, name);
+    if (fs.existsSync(p)) {
+      const raw = fs.readFileSync(p, 'utf8');
+      for (const line of raw.split(/\r?\n/)) {
+        const clean = line.replace(/#.*$/, '').trim().replace(/\/+$/, '');
+        if (clean) patterns.add(clean);
+      }
+    }
+  }
+  return patterns;
+}
+
+function isIgnored(relPath, entryName, customIgnores) {
+  if (IGNORED_DIRS.has(entryName)) return true;
+  const norm = relPath.replace(/\\/g, '/');
+  for (const pat of customIgnores) {
+    if (norm === pat || norm.startsWith(pat + '/') || entryName === pat) {
+      return true;
+    }
+  }
+  return false;
+}
 
 const IGNORED_DIRS = new Set([
   'node_modules',
@@ -44,12 +71,14 @@ export function discoverProject(targetDir) {
   const manifests = [];
   const lockfiles = [];
   const languages = new Set();
+  const customIgnores = loadIgnorePatterns(absRoot);
 
   function walk(dir) {
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     for (const entry of entries) {
-      if (IGNORED_DIRS.has(entry.name)) continue;
       const fullPath = path.join(dir, entry.name);
+      const relPath = path.relative(absRoot, fullPath);
+      if (isIgnored(relPath, entry.name, customIgnores)) continue;
       if (entry.isDirectory()) {
         walk(fullPath);
       } else if (entry.isFile()) {
@@ -124,11 +153,14 @@ export function scanProject(targetDir) {
 
     for (let idx = 0; idx < lines.length; idx++) {
       const lineText = lines[idx];
-      // Skip lines already mitigated by Instant PQC
+      const prevLine = idx > 0 ? lines[idx - 1] : '';
+      // Skip lines already mitigated or explicitly suppressed
       if (
         lineText.includes('[Instant-PQC]') ||
         lineText.includes('Instant-PQC-Verified') ||
-        lineText.includes('X25519MLKEM768')
+        lineText.includes('X25519MLKEM768') ||
+        lineText.includes('instant-pqc-ignore') ||
+        prevLine.includes('instant-pqc-ignore-next-line')
       ) {
         continue;
       }
@@ -153,6 +185,30 @@ export function scanProject(targetDir) {
             description: rule.description
           });
         }
+      }
+    }
+    if (file.language === 'pki' && content.includes('-----BEGIN CERTIFICATE-----')) {
+      try {
+        const certInfo = inspectX509Certificate(file.path);
+        if (certInfo.quantumVulnerable) {
+          findings.push({
+            ruleId: 'pki-x509-cert-vulnerable',
+            file: file.path,
+            relativePath: file.relativePath,
+            line: 1,
+            language: 'pki',
+            category: 'firmware',
+            severity: 'CRITICAL',
+            matchedText: `X.509 ${certInfo.keyType} (${certInfo.keySizeOrCurve})`,
+            linePreview: `Subject: ${certInfo.subject} | ValidTo: ${certInfo.validTo}`,
+            currentAlgorithm: `X.509 ${certInfo.keyType.toUpperCase()}`,
+            recommendedPqc: certInfo.recommendedPqc,
+            fipsStandard: 'FIPS 204 / NSA CNSA 2.0',
+            description: 'X.509 certificate uses a quantum-vulnerable classical public key.'
+          });
+        }
+      } catch {
+        // Ignore malformed/partial PEM files
       }
     }
   }
