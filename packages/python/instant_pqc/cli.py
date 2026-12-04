@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from .scanner import scan_project
 from .converter import convert_project, rollback_project
+from .extras import run_preflight, run_bench, sign_artifact, verify_artifact_signature, build_dashboard_html
 
 
 def main():
@@ -40,6 +41,22 @@ def main():
 
     p_rb = sub.add_parser("rollback", help="Restore files from .instant-pqc-backup")
     p_rb.add_argument("path", nargs="?", default=".")
+
+    p_pre = sub.add_parser("preflight", help="Check SQL/ORM/Cookie sizes for PQC truncation")
+    p_pre.add_argument("path", nargs="?", default=".")
+
+    sub.add_parser("bench", help="Run NIST SP 1800-38 Vol. C benchmark")
+
+    p_sign = sub.add_parser("sign", help="Sign artifact with PQC-agile manifest")
+    p_sign.add_argument("path")
+    p_sign.add_argument("--mode", choices=["hybrid", "strict", "cnsa2"], default="hybrid")
+
+    p_vsig = sub.add_parser("verify-sig", help="Verify artifact signature manifest")
+    p_vsig.add_argument("path")
+
+    p_ui = sub.add_parser("ui", help="Generate interactive HTML dashboard")
+    p_ui.add_argument("path", nargs="?", default=".")
+    p_ui.add_argument("--out", default="pqc-dashboard.html")
 
     args = parser.parse_args()
 
@@ -127,6 +144,31 @@ def main():
     if args.command == "rollback":
         rb = rollback_project(args.path)
         print(f"[Instant PQC] Rollback complete: restored {len(rb['restored_files'])} file(s)")
+        return
+
+    if args.command == "preflight":
+        print(json.dumps(run_preflight(args.path), indent=2))
+        return
+
+    if args.command == "bench":
+        print(json.dumps(run_bench(), indent=2))
+        return
+
+    if args.command == "sign":
+        print(json.dumps(sign_artifact(args.path, mode=args.mode), indent=2))
+        return
+
+    if args.command == "verify-sig":
+        res = verify_artifact_signature(args.path)
+        print(json.dumps(res, indent=2))
+        if not res["verified"]:
+            sys.exit(1)
+        return
+
+    if args.command == "ui":
+        html = build_dashboard_html(args.path)
+        Path(args.out).write_text(html, encoding="utf-8")
+        print(f"[Instant PQC] Dashboard written to {args.out}")
 
 
 if __name__ == "__main__":

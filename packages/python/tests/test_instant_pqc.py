@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from instant_pqc import scan_project, convert_project, rollback_project
+from instant_pqc import scan_project, convert_project, rollback_project, run_preflight, run_bench, sign_artifact, verify_artifact_signature
 
 
 class TestInstantPqcPython(unittest.TestCase):
@@ -24,6 +24,22 @@ class TestInstantPqcPython(unittest.TestCase):
             rb = rollback_project(tmp)
             self.assertEqual(len(rb["restored_files"]), 1)
             self.assertEqual(app_py.read_text(encoding="utf-8"), original)
+
+    def test_preflight_bench_and_sign(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sql = Path(tmp) / "schema.sql"
+            sql.write_text("CREATE TABLE t (signature VARCHAR(255));\n", encoding="utf-8")
+            pre = run_preflight(tmp)
+            self.assertEqual(pre["total_warnings"], 1)
+
+            b = run_bench(10)
+            self.assertEqual(b["ml_dsa_65_sig_bytes"], 3309)
+
+            artifact = Path(tmp) / "pkg.bin"
+            artifact.write_bytes(b"hello-pqc")
+            sign_artifact(str(artifact), mode="cnsa2")
+            ver = verify_artifact_signature(str(artifact))
+            self.assertTrue(ver["verified"])
 
 
 if __name__ == "__main__":
