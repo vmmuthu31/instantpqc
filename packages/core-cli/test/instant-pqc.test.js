@@ -14,7 +14,9 @@ import {
   evaluatePolicy,
   runPqcBenchmark,
   signArtifact,
-  verifyArtifactSignature
+  verifyArtifactSignature,
+  runSizePreflight,
+  startDashboardServer
 } from '../src/index.js';
 
 test('scans and converts a multi-language project to PQC', () => {
@@ -220,6 +222,68 @@ test('supports .pqcignore, inline suppression comments, and C#/PHP/Ruby rules', 
     assert.ok(scan.findings.some((f) => f.language === 'csharp' && f.line === 3));
     assert.ok(scan.findings.some((f) => f.language === 'php'));
     assert.ok(scan.findings.some((f) => f.language === 'ruby'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('detects tainted vars, multi-line TLS, Dockerfile OpenSSL, preflight truncation, --diff patch, and live UI server', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instant-pqc-all7-'));
+
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'Dockerfile'), 'FROM node:18-alpine\nRUN npm ci\n');
+    const appPath = path.join(tmpDir, 'api.js');
+    const origCode = [
+      "import crypto from 'node:crypto';",
+      "import https from 'node:https';",
+      "const hashAlg = 'md5';",
+      'const digest = crypto.createHash(hashAlg).update("hi").digest("hex");',
+      "const legacyCipher = 'aes-128-gcm';",
+      'const srv = https.createServer\n({\n  key: k,\n  cert: c\n});',
+      'res.cookie("jwt", token);'
+    ].join('\n');
+    fs.writeFileSync(appPath, origCode);
+
+    fs.writeFileSync(
+      path.join(tmpDir, 'schema.sql'),
+      'CREATE TABLE users (id INT, signature VARCHAR(255), public_key VARCHAR(512));\n'
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, 'schema.prisma'),
+      'model Cert { id Int @id\n signature String @db.VarChar(255) }\n'
+    );
+
+    const scan = scanProject(tmpDir);
+    assert.ok(scan.findings.some((f) => f.ruleId === 'docker-legacy-openssl-base'));
+    assert.ok(scan.findings.some((f) => f.ruleId === 'sast-tainted-algorithm-var'));
+    assert.ok(scan.findings.some((f) => f.ruleId === 'sast-multiline-tls-block'));
+
+    const preflight = runSizePreflight(tmpDir);
+    assert.equal(preflight.passed, false);
+    assert.ok(preflight.totalWarnings >= 4);
+
+    // Unified .patch diff mode without modifying source files
+    const diffReport = convertProject(tmpDir, { diffOnly: true });
+    assert.ok(fs.existsSync(path.join(tmpDir, 'instant-pqc.patch')));
+    assert.ok(diffReport.patchContent.includes('--- a/'));
+    assert.equal(fs.readFileSync(appPath, 'utf8'), origCode);
+
+    // Live UI server
+    const { server, url } = await startDashboardServer(tmpDir, 0);
+    try {
+      const htmlRes = await fetch(url);
+      assert.equal(htmlRes.status, 200);
+      const html = await htmlRes.text();
+      assert.ok(html.includes('Instant PQC'));
+
+      const apiRes = await fetch(`${url}/api/report`);
+      assert.equal(apiRes.status, 200);
+      const apiJson = await apiRes.json();
+      assert.ok(apiJson.scan.findings.length >= 3);
+      assert.ok(apiJson.preflight.totalWarnings >= 4);
+    } finally {
+      server.close();
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

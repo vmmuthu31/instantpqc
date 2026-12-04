@@ -11,6 +11,8 @@ import { loadPolicy, evaluatePolicy, DEFAULT_POLICY } from '../src/policy.js';
 import { inspectX509Certificate } from '../src/x509.js';
 import { runPqcBenchmark } from '../src/bench.js';
 import { signArtifact, verifyArtifactSignature } from '../src/sign.js';
+import { runSizePreflight } from '../src/preflight.js';
+import { startDashboardServer, writeDashboardHtml } from '../src/ui.js';
 import { PQC_ALGORITHMS } from '../src/rules.js';
 
 const args = process.argv.slice(2);
@@ -29,7 +31,7 @@ function getFlagValue(flag, defaultValue) {
 }
 
 function getTargetPath() {
-  const valueFlags = new Set(['--mode', '--format', '--out', '--policy', '--verify-build']);
+  const valueFlags = new Set(['--mode', '--format', '--out', '--policy', '--verify-build', '--port']);
   const positional = args.slice(1).filter((a, i, arr) => {
     if (a.startsWith('--')) return false;
     if (i > 0 && valueFlags.has(arr[i - 1])) return false;
@@ -53,12 +55,15 @@ Usage:
   instant-pqc bench                           Run NIST SP 1800-38 Vol. C benchmark
   instant-pqc sign <file>                     Sign artifact with PQC-agile manifest
   instant-pqc verify-sig <file>               Verify artifact signature manifest
+  instant-pqc preflight [path]                Check SQL/ORM/Cookie sizes for PQC truncation
+  instant-pqc ui [path] [--port 0] [--out f]  Launch interactive local PQC dashboard
   instant-pqc init-hooks [path]               Install git pre-commit PQC verification hook
   instant-pqc verify [path] [--policy <file>] Fail-closed PQC & Policy-as-Code gate
   instant-pqc algorithms                      List supported NIST PQC & CNSA 2.0 algorithms
 
 Options:
   --mode <hybrid|strict|cnsa2>  hybrid (default), strict (ML-KEM-768), cnsa2 (NSA CNSA 2.0)
+  --diff                        Generate unified instant-pqc.patch without editing files
   --format <fmt>                Export format: sarif|cbom|json|ndjson|csv|html|md
   --out <file>                  Write export output to file
   --policy <file>               Path to pqc-policy.yaml or .json
@@ -120,6 +125,35 @@ try {
       console.log('');
     }
     process.exit(0);
+  }
+
+  if (command === 'preflight') {
+    const res = runSizePreflight(target);
+    if (hasFlag('--json')) {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(`\n[Instant PQC] Database & JWT Payload Size Preflight: ${res.root}`);
+      console.log(`  Files scanned: ${res.filesScanned} | Warnings: ${res.totalWarnings}\n`);
+      for (const w of res.warnings) {
+        console.log(`  [${w.type}] ${w.file}:${w.line} (${w.configuredBytes}B < ${w.requiredBytes}B) — ${w.message}`);
+      }
+      if (res.totalWarnings === 0) console.log('  All inspected DB/ORM/Cookie fields are sized for PQC payloads.');
+      console.log('');
+    }
+    process.exit(0);
+  }
+
+  if (command === 'ui') {
+    const outFile = getFlagValue('--out', null);
+    if (outFile) {
+      writeDashboardHtml(target, outFile);
+      console.log(`\n[Instant PQC] Interactive HTML Dashboard written to ${outFile}\n`);
+      process.exit(0);
+    }
+    const port = Number(getFlagValue('--port', '4321'));
+    const { url } = await startDashboardServer(target, port);
+    console.log(`\n[Instant PQC] Interactive Dashboard running at ${url} (Ctrl+C to stop)\n`);
+    await new Promise(() => {});
   }
 
   if (command === 'init-hooks') {
@@ -263,14 +297,15 @@ try {
   if (command === 'convert' || command === 'upgrade') {
     const mode = getFlagValue('--mode', 'hybrid');
     const dryRun = hasFlag('--dry-run');
+    const diffOnly = hasFlag('--diff');
     const noBackup = hasFlag('--no-backup');
     const verifyBuild = getFlagValue('--verify-build', null);
-    const report = convertProject(target, { mode, dryRun, noBackup, verifyBuild });
+    const report = convertProject(target, { mode, dryRun, diffOnly, noBackup, verifyBuild });
 
     if (hasFlag('--json')) {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      console.log(`\n[Instant PQC] ${dryRun ? 'Dry-Run Preview' : 'Conversion Complete'} (${mode} mode)`);
+      console.log(`\n[Instant PQC] ${dryRun ? 'Dry-Run Preview' : diffOnly ? 'Unified Patch Generated (instant-pqc.patch)' : 'Conversion Complete'} (${mode} mode)`);
       console.log(`  Target: ${report.targetRoot}`);
       console.log(`  Languages: ${report.languagesDetected.join(', ') || 'None'}`);
       console.log(`  Manifests updated: ${report.manifestUpdates.length}`);
@@ -285,8 +320,10 @@ try {
       for (const fc of report.fileChanges) {
         console.log(`    * ${fc.file} (${fc.changesCount} changes)`);
       }
-      if (!dryRun) {
+      if (!dryRun && !diffOnly) {
         console.log('\n  Generated: pqc-migration-report.md, pqc-manifest.json');
+      } else if (diffOnly) {
+        console.log('\n  Generated: instant-pqc.patch (apply with: git apply instant-pqc.patch)');
       }
       console.log('');
     }

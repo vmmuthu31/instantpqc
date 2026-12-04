@@ -102,7 +102,8 @@ export function discoverProject(targetDir) {
         if (GENERATED_ADAPTER_FILES.has(entry.name)) continue;
 
         const ext = path.extname(entry.name).toLowerCase();
-        const lang = LANGUAGE_EXTENSIONS[ext];
+        const isDockerfile = entry.name === 'Dockerfile' || entry.name.startsWith('Dockerfile.');
+        const lang = isDockerfile ? 'docker' : LANGUAGE_EXTENSIONS[ext];
         if (lang) {
           files.push({
             path: fullPath,
@@ -147,6 +148,10 @@ export function scanProject(targetDir) {
     const content = fs.readFileSync(file.path, 'utf8');
     const lines = content.split(/\r?\n/);
 
+    // Intra-file taint tracking for dynamic algorithm variables
+    const taintedVars = new Map();
+    const taintAssignRegex = /(?:const|let|var)?\s*([A-Za-z_]\w*)\s*=\s*(?:[^;\n]*\|\|\s*)?['"](RS256|RS384|RS512|ES256|ES384|ES512|md5|sha1|rsa|ec|aes-128-(?:gcm|cbc|ctr))['"]/i;
+
     const applicableRules = DETECTION_RULES.filter((r) =>
       r.languages.includes(file.language)
     );
@@ -163,6 +168,34 @@ export function scanProject(targetDir) {
         prevLine.includes('instant-pqc-ignore-next-line')
       ) {
         continue;
+      }
+
+      const taintMatch = taintAssignRegex.exec(lineText);
+      if (taintMatch) {
+        taintedVars.set(taintMatch[1], taintMatch[2]);
+      }
+
+      for (const [varName, algValue] of taintedVars.entries()) {
+        const sinkRegex = new RegExp(
+          `(?:createHash|jwt\\.sign|generateKeyPair(?:Sync)?|MessageDigest\\.getInstance|hashlib\\.new|algorithm\\s*:)\\s*\\(?\\s*(?:\\{[^}]*)?\\b${varName}\\b`
+        );
+        if (sinkRegex.test(lineText) && !taintAssignRegex.test(lineText)) {
+          findings.push({
+            ruleId: 'sast-tainted-algorithm-var',
+            file: file.path,
+            relativePath: file.relativePath,
+            line: idx + 1,
+            language: file.language,
+            category: /md5|sha1/i.test(algValue) ? 'hash' : /aes-128/i.test(algValue) ? 'symmetric' : 'signature',
+            severity: /md5|sha1|aes-128/i.test(algValue) ? 'MEDIUM' : 'HIGH',
+            matchedText: `${varName} (${algValue})`,
+            linePreview: lineText.trim(),
+            currentAlgorithm: `Tainted variable '${varName}' = '${algValue}'`,
+            recommendedPqc: 'ML-DSA-65 / SHA3-256 / AES-256-GCM',
+            fipsStandard: 'FIPS 203 / FIPS 204',
+            description: `Dynamic variable '${varName}' carrying quantum-vulnerable algorithm '${algValue}' flows into crypto sink.`
+          });
+        }
       }
 
       for (const rule of applicableRules) {
@@ -187,6 +220,35 @@ export function scanProject(targetDir) {
         }
       }
     }
+    // Multi-line TLS block analysis (detects split tls.Config / createServer blocks missing PQC curves)
+    if (['javascript', 'typescript', 'go'].includes(file.language)) {
+      const multiLineTls = /(?:https|tls)\.createServer[\s\r\n]*\([\s\r\n]*\{[\s\S]{1,400}?\}/g;
+      let m;
+      while ((m = multiLineTls.exec(content)) !== null) {
+        const block = m[0];
+        if (!block.includes('X25519MLKEM768') && !block.includes('[Instant-PQC]')) {
+          const startLine = content.slice(0, m.index).split(/\r?\n/).length;
+          if (!findings.some((f) => f.file === file.path && f.line === startLine && f.category === 'tls')) {
+            findings.push({
+              ruleId: 'sast-multiline-tls-block',
+              file: file.path,
+              relativePath: file.relativePath,
+              line: startLine,
+              language: file.language,
+              category: 'tls',
+              severity: 'HIGH',
+              matchedText: 'Multi-line TLS config block',
+              linePreview: block.split(/\r?\n/)[0].trim(),
+              currentAlgorithm: 'Multi-line Classical TLS Config',
+              recommendedPqc: 'TLSv1.3 + X25519MLKEM768',
+              fipsStandard: 'FIPS 203',
+              description: 'Multi-line TLS server configuration lacks X25519MLKEM768 hybrid curve.'
+            });
+          }
+        }
+      }
+    }
+
     if (file.language === 'pki' && content.includes('-----BEGIN CERTIFICATE-----')) {
       try {
         const certInfo = inspectX509Certificate(file.path);

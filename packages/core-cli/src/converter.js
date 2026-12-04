@@ -258,26 +258,68 @@ function transformSourceLine(line, language, mode) {
 }
 
 /**
+ * Generates a git-apply compatible unified diff for a single file.
+ */
+export function createUnifiedDiff(relPath, oldLines, newLines) {
+  const norm = relPath.replace(/\\/g, '/');
+  const header = [`--- a/${norm}`, `+++ b/${norm}`];
+  const hunks = [];
+
+  for (let i = 0; i < Math.max(oldLines.length, newLines.length); i++) {
+    const oldLine = oldLines[i];
+    const newLine = newLines[i];
+    if (oldLine !== newLine) {
+      const start = Math.max(0, i - 2);
+      const end = Math.min(Math.max(oldLines.length, newLines.length), i + 3);
+      const oldSlice = oldLines.slice(start, end);
+      const newSlice = newLines.slice(start, end);
+      const oldCount = oldSlice.length;
+      const newCount = newSlice.join('\n').split('\n').length;
+      hunks.push(`@@ -${start + 1},${oldCount} +${start + 1},${newCount} @@`);
+      for (let k = start; k < end; k++) {
+        if (oldLines[k] === newLines[k]) {
+          hunks.push(` ${oldLines[k] ?? ''}`);
+        } else {
+          if (oldLines[k] !== undefined) hunks.push(`-${oldLines[k]}`);
+          if (newLines[k] !== undefined) {
+            for (const nl of newLines[k].split('\n')) {
+              hunks.push(`+${nl}`);
+            }
+          }
+        }
+      }
+      i = end - 1;
+    }
+  }
+
+  return hunks.length ? [...header, ...hunks].join('\n') + '\n' : '';
+}
+
+/**
  * Converts a project to Post-Quantum Cryptography standards in a single operation.
  */
 export function convertProject(targetDir, options = {}) {
   const {
     mode = 'hybrid',
     dryRun = false,
+    diffOnly = false,
     noBackup = false,
     verifyBuild = null
   } = options;
 
+  const skipWrites = dryRun || diffOnly;
   const scanBefore = scanProject(targetDir);
   const rootDir = scanBefore.project.root;
 
   const manifestUpdates = [];
   for (const manifest of scanBefore.project.manifests) {
-    const res = updateManifest(manifest, dryRun, rootDir, noBackup);
+    const res = updateManifest(manifest, skipWrites, rootDir, noBackup);
     if (res) manifestUpdates.push(res);
   }
 
   const fileChanges = [];
+  const fileDiffs = [];
+  const patchChunks = [];
   for (const file of scanBefore.project.files) {
     const content = fs.readFileSync(file.path, 'utf8');
     const lines = content.split(/\r?\n/);
@@ -294,7 +336,16 @@ export function convertProject(targetDir, options = {}) {
     });
 
     if (modified) {
-      if (!dryRun) {
+      const patch = createUnifiedDiff(file.relativePath, lines, newLines);
+      if (patch) patchChunks.push(patch);
+      fileDiffs.push({
+        file: file.relativePath,
+        language: file.language,
+        before: content,
+        after: newLines.join('\n'),
+        patch
+      });
+      if (!skipWrites) {
         if (!noBackup) backupFile(rootDir, file.path);
         fs.writeFileSync(file.path, newLines.join('\n'), 'utf8');
       }
@@ -320,10 +371,15 @@ export function convertProject(targetDir, options = {}) {
       : rootDir;
     const adapterPath = path.join(adapterDir, adapter.filename);
 
-    if (!dryRun) {
+    if (!skipWrites) {
       fs.writeFileSync(adapterPath, adapter.content, 'utf8');
     }
     adaptersGenerated.push(path.relative(rootDir, adapterPath));
+  }
+
+  const patchContent = patchChunks.join('\n');
+  if (diffOnly && !dryRun) {
+    fs.writeFileSync(path.join(rootDir, 'instant-pqc.patch'), patchContent, 'utf8');
   }
 
   const report = {
@@ -331,16 +387,19 @@ export function convertProject(targetDir, options = {}) {
     version: '1.0.0',
     mode,
     dryRun,
+    diffOnly,
     timestamp: new Date().toISOString(),
     targetRoot: rootDir,
     languagesDetected: scanBefore.project.languages,
     findingsBefore: scanBefore.summary.totalFindings,
     manifestUpdates,
     fileChanges,
+    fileDiffs,
+    patchContent,
     adaptersGenerated
   };
 
-  if (!dryRun) {
+  if (!skipWrites) {
     fs.writeFileSync(
       path.join(rootDir, 'pqc-manifest.json'),
       JSON.stringify(report, null, 2) + '\n',

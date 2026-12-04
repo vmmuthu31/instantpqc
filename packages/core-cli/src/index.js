@@ -1,6 +1,6 @@
 export { PQC_ALGORITHMS, DETECTION_RULES, LANGUAGE_EXTENSIONS, MANIFEST_FILES } from './rules.js';
 export { discoverProject, scanProject } from './scanner.js';
-export { convertProject, rollbackProject } from './converter.js';
+export { convertProject, rollbackProject, createUnifiedDiff } from './converter.js';
 export { getAdapterForLanguage } from './adapters.js';
 export { generateCbom } from './inventory.js';
 export { toSarif } from './sarif.js';
@@ -11,3 +11,5 @@ export { loadPolicy, evaluatePolicy, DEFAULT_POLICY } from './policy.js';
 export { inspectX509Certificate } from './x509.js';
 export { runPqcBenchmark } from './bench.js';
 export { signArtifact, verifyArtifactSignature } from './sign.js';
+export { runSizePreflight } from './preflight.js';
+export { collectDashboardData, buildDashboardHtml, startDashboardServer, writeDashboardHtml } from './ui.js';

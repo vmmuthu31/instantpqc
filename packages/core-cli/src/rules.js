@@ -428,5 +428,18 @@ export const DETECTION_RULES = [
     recommendedPqc: 'X25519+ML-KEM-768 / ML-DSA-65',
     fipsStandard: 'FIPS 203 / FIPS 204',
     description: 'Mobile classical asymmetric key generation is vulnerable to quantum attacks.'
+  },
+
+  // Dockerfile / Container OpenSSL Readiness
+  {
+    id: 'docker-legacy-openssl-base',
+    languages: ['docker'],
+    category: 'tls',
+    severity: 'HIGH',
+    pattern: /^FROM\s+(?:ubuntu:(?:18\.04|20\.04|22\.04|focal|jammy)|debian:(?:10|11|12|buster|bullseye|bookworm)|alpine:3\.(?:1[6-9]|20)|node:(?:16|18|20)|python:3\.(?:8|9|10|11|12))/i,
+    currentAlgorithm: 'Container Base Image (OpenSSL < 3.5)',
+    recommendedPqc: 'OpenSSL 3.5+ / ubuntu:24.04+ or oqs-provider',
+    fipsStandard: 'FIPS 203 / CNSA 2.0',
+    description: 'Base image ships OpenSSL < 3.5 without native ML-KEM/ML-DSA support; upgrade base image or build oqs-provider.'
   }
 ];
